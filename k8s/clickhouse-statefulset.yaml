@@ -1,0 +1,145 @@
+# =============================================================================
+# Pulse Analytics — Kubernetes: ClickHouse StatefulSet + Headless Service
+# =============================================================================
+# StatefulSet ensures stable network identity and persistent storage
+# for the ClickHouse OLAP database.
+# =============================================================================
+
+---
+# Headless Service for stable DNS within the StatefulSet
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-headless
+  namespace: pulse-system
+  labels:
+    app.kubernetes.io/name: clickhouse
+    app.kubernetes.io/component: database
+spec:
+  clusterIP: None
+  ports:
+    - name: http
+      port: 8123
+      targetPort: 8123
+    - name: native
+      port: 9000
+      targetPort: 9000
+  selector:
+    app.kubernetes.io/name: clickhouse
+
+---
+# ConfigMap for ClickHouse initialization
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-init
+  namespace: pulse-system
+data:
+  init.sql: |
+    CREATE DATABASE IF NOT EXISTS pulse_analytics;
+
+    USE pulse_analytics;
+
+    CREATE TABLE IF NOT EXISTS pageviews
+    (
+        id           UUID           DEFAULT generateUUIDv4(),
+        timestamp    DateTime       DEFAULT now(),
+        session_id   String,
+        url          String,
+        path         String,
+        referrer     String         DEFAULT '',
+        browser      String         DEFAULT '',
+        os           String         DEFAULT '',
+        device_type  Enum8('Desktop' = 1, 'Mobile' = 2, 'Tablet' = 3) DEFAULT 'Desktop',
+        load_time_ms UInt32         DEFAULT 0,
+        country      String         DEFAULT ''
+    )
+    ENGINE = MergeTree()
+    PARTITION BY toYYYYMM(timestamp)
+    ORDER BY (timestamp, path)
+    TTL timestamp + INTERVAL 24 MONTH
+    SETTINGS index_granularity = 8192;
+
+---
+# StatefulSet
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clickhouse
+  namespace: pulse-system
+  labels:
+    app.kubernetes.io/name: clickhouse
+    app.kubernetes.io/component: database
+spec:
+  serviceName: clickhouse-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: clickhouse
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: clickhouse
+        app.kubernetes.io/component: database
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:24.3
+          ports:
+            - name: http
+              containerPort: 8123
+            - name: native
+              containerPort: 9000
+          env:
+            - name: CLICKHOUSE_DB
+              value: "pulse_analytics"
+            - name: CLICKHOUSE_USER
+              value: "default"
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: clickhouse-secret
+                  key: password
+                  optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse
+            - name: init-scripts
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: 8123
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: 8123
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+      volumes:
+        - name: init-scripts
+          configMap:
+            name: clickhouse-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: clickhouse
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 20Gi

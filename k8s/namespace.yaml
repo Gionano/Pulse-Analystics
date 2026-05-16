@@ -1,0 +1,10 @@
+# =============================================================================
+# Pulse Analytics — Kubernetes: Namespace
+# =============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pulse-system
+  labels:
+    app.kubernetes.io/name: pulse-analytics
+    app.kubernetes.io/part-of: pulse-system
