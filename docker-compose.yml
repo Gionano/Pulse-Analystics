@@ -1,0 +1,106 @@
+# =============================================================================
+# Pulse Analytics — Docker Compose: Local Development Environment
+# =============================================================================
+# Orchestrates ClickHouse, Go Backend, and React Frontend with health checks,
+# persistent volumes, and an isolated bridge network.
+# =============================================================================
+
+version: "3.9"
+
+services:
+  # ── ClickHouse OLAP Database ───────────────────────────────────────────
+  clickhouse:
+    image: clickhouse/clickhouse-server:23.8-alpine
+    container_name: pulse-clickhouse
+    ports:
+      - "8123:8123"   # HTTP interface
+      - "9000:9000"   # Native TCP
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+      - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./clickhouse/listen.xml:/etc/clickhouse-server/config.d/listen.xml:ro
+    environment:
+      CLICKHOUSE_DB: pulse_analytics
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - pulse-net
+    restart: unless-stopped
+
+  # ── Go Backend API ─────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../backend.Dockerfile
+    container_name: pulse-backend
+    ports:
+      - "8080:8080"
+    environment:
+      SERVER_PORT: "8080"
+      SERVER_TIMEOUT: "30s"
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "9000"
+      CLICKHOUSE_DATABASE: pulse_analytics
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      BATCH_SIZE: "1000"
+      BATCH_INTERVAL: "2s"
+      CORS_ORIGINS: "*"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - pulse-net
+    restart: unless-stopped
+
+  # ── React Frontend (Nginx) ─────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../frontend.Dockerfile
+    container_name: pulse-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - pulse-net
+    restart: unless-stopped
+
+# ── Volumes ────────────────────────────────────────────────────────────────
+volumes:
+  clickhouse_data:
+    driver: local
+  clickhouse_logs:
+    driver: local
+
+# ── Networks ───────────────────────────────────────────────────────────────
+networks:
+  pulse-net:
+    driver: bridge
+    name: pulse-analytics-network
