@@ -1,0 +1,16 @@
+{
+  "name": "pulse-analytics-worker",
+  "version": "1.0.0",
+  "description": "Cloudflare Worker — Edge ingestion endpoint for Pulse Analytics",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "build": "wrangler deploy --dry-run --outdir=dist"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20240512.0",
+    "typescript": "^5.4.5",
+    "wrangler": "^3.57.0"
+  }
+}

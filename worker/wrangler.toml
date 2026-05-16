@@ -1,0 +1,16 @@
+name = "pulse-analytics-worker"
+main = "src/index.ts"
+compatibility_date = "2024-05-10"
+
+[vars]
+BACKEND_URL = "https://analytics.yourdomain.com"
+HASH_SALT = "random-secret-hash-salt"
+
+[env.production]
+routes = [
+  { pattern = "analytics.yourdomain.com/*", zone_name = "yourdomain.com" }
+]
+
+[env.production.vars]
+BACKEND_URL = "https://analytics.yourdomain.com"
+HASH_SALT = "random-secret-hash-salt"
